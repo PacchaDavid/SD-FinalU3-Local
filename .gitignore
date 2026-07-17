@@ -1,0 +1,41 @@
+# ==============================
+# Dependencias de Node (instaladas en build de Docker)
+# ==============================
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# ==============================
+# Variables de entorno con secretos
+# NO subir el .env real (contiene credenciales de BD)
+# ==============================
+.env
+.env.local
+.env.*.local
+
+# ==============================
+# Logs generados en tiempo de ejecución
+# (volumen compartido ./logs montado en los contenedores)
+# ==============================
+logs/
+*.log
+
+# ==============================
+# Datos de los volúmenes de MariaDB Galera
+# ==============================
+mariadb-data-*/
+*.sql.bak
+
+# ==============================
+# Docker / OS
+# ==============================
+.dockerignore
+.DS_Store
+Thumbs.db
+
+# ==============================
+# Editores / IDE
+# ==============================
+.vscode/
+.idea/
+*.swp

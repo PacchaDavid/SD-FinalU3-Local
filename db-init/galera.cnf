@@ -1,0 +1,42 @@
+# galera.cnf — Configuración de MariaDB Galera Cluster
+# Este archivo se monta en /etc/mysql/conf.d/ dentro de cada contenedor MariaDB.
+# La configuración wsrep se completa dinámicamente según el nodo.
+
+[mysqld]
+
+# Configuración básica
+binlog_format=ROW
+default_storage_engine=InnoDB
+innodb_autoinc_lock_mode=2
+innodb_flush_log_at_trx_commit=0
+innodb_buffer_pool_size=256M
+bind-address=0.0.0.0
+
+# Configuración de Galera
+wsrep_on=ON
+wsrep_provider=/usr/lib/galera/libgalera_smm.so
+
+# Nombre del clúster (debe ser el mismo en todos los nodos)
+wsrep_cluster_name=sd_cluster
+
+# Dirección del clúster (todos los nodos)
+wsrep_cluster_address=gcomm://mariadb-node-1,mariadb-node-2,mariadb-node-3
+
+# Método de transferencia de estado (State Snapshot Transfer)
+wsrep_sst_method=rsync
+wsrep_sst_auth=root:rootpassword
+
+# Límites de Galera
+wsrep_provider_options="gcache.size=128M; gcs.fc_limit=64"
+wsrep_slave_threads=2
+
+# Configuración de replicación
+wsrep_log_conflicts=ON
+
+# Timeouts
+wsrep_retry_autocommit=1
+wsrep_auto_increment_control=ON
+
+# Sync wait (para evitar lecturas obsoletas)
+wsrep_causal_reads=OFF
+wsrep_sync_wait=0

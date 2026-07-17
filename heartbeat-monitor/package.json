@@ -1,0 +1,13 @@
+{
+  "name": "heartbeat-monitor",
+  "version": "1.0.0",
+  "description": "Monitor de heartbeat que verifica el estado de todos los servicios cada 5 segundos",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "winston": "^3.11.0"
+  }
+}

@@ -1,0 +1,278 @@
+# docker-compose.yml — MVP Sistema Distribuido
+# Circuit Breaker + Replicación MariaDB Galera (Quórum) + Heartbeat + Logs
+# Versión: 1.0.0
+# Contexto académico: Sistemas Distribuidos — FEIRNNR
+
+# ==============================
+# Redes
+# ==============================
+networks:
+  sd-network:
+    driver: bridge
+
+# ==============================
+# Volúmenes
+# ==============================
+volumes:
+  mariadb-data-1:
+  mariadb-data-2:
+  mariadb-data-3:
+
+# ==============================
+# Servicios
+# ==============================
+services:
+
+  # ==========================================================
+  # 1. MaríaDB Galera Cluster — Nodo 1 (bootstrap)
+  # ==========================================================
+  mariadb-node-1:
+    image: mariadb:10.11
+    container_name: mariadb-node-1
+    ports:
+      - "${MARIADB_NODE1_PORT:-3306}:3306"
+    environment:
+      - MARIADB_ROOT_PASSWORD=${MARIADB_ROOT_PASSWORD:-rootpassword}
+      - MARIADB_DATABASE=${MARIADB_DATABASE:-sd_streaming}
+      - MARIADB_USER=${MARIADB_USER:-sd_user}
+      - MARIADB_PASSWORD=${MARIADB_PASSWORD:-sd_password}
+    volumes:
+      - mariadb-data-1:/var/lib/mysql
+      - ./db-init/galera.cnf:/etc/mysql/conf.d/galera.cnf:ro
+      - ./db-init/node1-entrypoint.sh:/usr/local/bin/node1-entrypoint.sh:ro
+      - ./db-init/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    entrypoint: ["/bin/bash", "/usr/local/bin/node1-entrypoint.sh"]
+    command:
+      - "--wsrep_node_name=mariadb-node-1"
+      - "--wsrep_node_address=mariadb-node-1"
+    networks:
+      - sd-network
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent 2>/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  # ==========================================================
+  # 2. MaríaDB Galera Cluster — Nodo 2
+  # ==========================================================
+  mariadb-node-2:
+    image: mariadb:10.11
+    container_name: mariadb-node-2
+    ports:
+      - "${MARIADB_NODE2_PORT:-3307}:3306"
+    environment:
+      - MARIADB_ROOT_PASSWORD=${MARIADB_ROOT_PASSWORD:-rootpassword}
+      - MARIADB_DATABASE=${MARIADB_DATABASE:-sd_streaming}
+      - MARIADB_USER=${MARIADB_USER:-sd_user}
+      - MARIADB_PASSWORD=${MARIADB_PASSWORD:-sd_password}
+    volumes:
+      - mariadb-data-2:/var/lib/mysql
+      - ./db-init/galera.cnf:/etc/mysql/conf.d/galera.cnf:ro
+    command:
+      - "--wsrep_node_name=mariadb-node-2"
+      - "--wsrep_node_address=mariadb-node-2"
+    networks:
+      - sd-network
+    depends_on:
+      mariadb-node-1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent 2>/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  # ==========================================================
+  # 3. MaríaDB Galera Cluster — Nodo 3
+  # ==========================================================
+  mariadb-node-3:
+    image: mariadb:10.11
+    container_name: mariadb-node-3
+    ports:
+      - "${MARIADB_NODE3_PORT:-3308}:3306"
+    environment:
+      - MARIADB_ROOT_PASSWORD=${MARIADB_ROOT_PASSWORD:-rootpassword}
+      - MARIADB_DATABASE=${MARIADB_DATABASE:-sd_streaming}
+      - MARIADB_USER=${MARIADB_USER:-sd_user}
+      - MARIADB_PASSWORD=${MARIADB_PASSWORD:-sd_password}
+    volumes:
+      - mariadb-data-3:/var/lib/mysql
+      - ./db-init/galera.cnf:/etc/mysql/conf.d/galera.cnf:ro
+    command:
+      - "--wsrep_node_name=mariadb-node-3"
+      - "--wsrep_node_address=mariadb-node-3"
+    networks:
+      - sd-network
+    depends_on:
+      mariadb-node-1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent 2>/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  # ==========================================================
+  # 4. main-app (API principal + Circuit Breaker)
+  # ==========================================================
+  main-app:
+    build: ./main-app
+    container_name: main-app
+    ports:
+      - "${MAIN_APP_PORT:-3000}:3000"
+    environment:
+      - MAIN_APP_PORT=3000
+      - RECOMMENDATIONS_HOST=recommendations-service
+      - RECOMMENDATIONS_PORT=3001
+      - MARIADB_USER=${MARIADB_USER:-sd_user}
+      - MARIADB_PASSWORD=${MARIADB_PASSWORD:-sd_password}
+      - MARIADB_DATABASE=${MARIADB_DATABASE:-sd_streaming}
+      - MARIADB_NODE1_HOST=mariadb-node-1
+      - MARIADB_NODE2_HOST=mariadb-node-2
+      - MARIADB_NODE3_HOST=mariadb-node-3
+      - CB_TIMEOUT=${CB_TIMEOUT:-3000}
+      - CB_RESET_TIMEOUT=${CB_RESET_TIMEOUT:-15000}
+      - CB_ERROR_THRESHOLD=${CB_ERROR_THRESHOLD:-100}
+      - CB_VOLUME_THRESHOLD=${CB_VOLUME_THRESHOLD:-3}
+    volumes:
+      - ./logs:/app/logs
+    networks:
+      - sd-network
+    depends_on:
+      recommendations-service:
+        condition: service_started
+      mariadb-node-1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ==========================================================
+  # 5. recommendations-service
+  # ==========================================================
+  recommendations-service:
+    build: ./recommendations-service
+    container_name: recommendations-service
+    ports:
+      - "${RECOMMENDATIONS_PORT:-3001}:3001"
+    environment:
+      - RECOMMENDATIONS_PORT=3001
+      - FAILURE_MODE=${FAILURE_MODE:-normal}
+    volumes:
+      - ./logs:/app/logs
+    networks:
+      - sd-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3001/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ==========================================================
+  # 6. heartbeat-monitor
+  # ==========================================================
+  heartbeat-monitor:
+    build: ./heartbeat-monitor
+    container_name: heartbeat-monitor
+    ports:
+      - "${HEARTBEAT_PORT:-3002}:3002"
+    environment:
+      - HEARTBEAT_PORT=3002
+      - HEARTBEAT_INTERVAL=5000
+      - MAIN_APP_HOST=main-app
+      - MAIN_APP_PORT=3000
+      - RECOMMENDATIONS_HOST=recommendations-service
+      - RECOMMENDATIONS_PORT=3001
+      - MARIADB_NODE1_HOST=mariadb-node-1
+      - MARIADB_NODE2_HOST=mariadb-node-2
+      - MARIADB_NODE3_HOST=mariadb-node-3
+    volumes:
+      - ./logs:/app/logs
+    networks:
+      - sd-network
+    depends_on:
+      - main-app
+      - recommendations-service
+      - mariadb-node-1
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3002/status || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ==========================================================
+  # 7. log-viewer
+  # ==========================================================
+  log-viewer:
+    build: ./log-viewer
+    container_name: log-viewer
+    ports:
+      - "${LOG_VIEWER_PORT:-3003}:3003"
+    environment:
+      - LOG_VIEWER_PORT=3003
+    volumes:
+      - ./logs:/app/logs
+    networks:
+      - sd-network
+    depends_on:
+      - main-app
+      - recommendations-service
+      - heartbeat-monitor
+
+  # ==========================================================
+  # 8. dashboard (Panel de control centralizado)
+  # ==========================================================
+  dashboard:
+    build: ./dashboard
+    container_name: dashboard
+    ports:
+      - "${DASHBOARD_PORT:-3004}:3004"
+    environment:
+      - DASHBOARD_PORT=3004
+      - TEST_ORCHESTRATOR_HOST=test-orchestrator
+      - TEST_ORCHESTRATOR_PORT=3005
+    networks:
+      - sd-network
+    depends_on:
+      - main-app
+      - recommendations-service
+      - heartbeat-monitor
+      - log-viewer
+      - test-orchestrator
+
+  # ==========================================================
+  # 9. test-orchestrator (Automatiza las pruebas desde el dashboard)
+  # ==========================================================
+  test-orchestrator:
+    build: ./test-orchestrator
+    container_name: test-orchestrator
+    ports:
+      - "${TEST_ORCHESTRATOR_PORT:-3005}:3005"
+    environment:
+      - TEST_ORCHESTRATOR_PORT=3005
+      - COMPOSE_BIN=docker-compose
+      - MAIN_APP_HOST=main-app
+      - MAIN_APP_PORT=3000
+      - RECOMMENDATIONS_HOST=recommendations-service
+      - RECOMMENDATIONS_PORT=3001
+      - HEARTBEAT_HOST=heartbeat-monitor
+      - HEARTBEAT_PORT=3002
+      - CB_RESET_TIMEOUT=${CB_RESET_TIMEOUT:-15000}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - sd-network
+    depends_on:
+      - main-app
+      - recommendations-service
+      - heartbeat-monitor
+      - log-viewer
